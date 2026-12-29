@@ -198,6 +198,10 @@ let velocity = new THREE.Vector3(0, 0, 0);
 let mousePosition = new THREE.Vector2();
 const maxPitch = Math.PI/2; // 90 degrees
 const maxYaw = Math.PI*1.5; // 180 degrees
+let shipYaw = 0;
+let yawOffset = 0;
+let previousMappedYaw = 0;
+let yawAtEdge = false;
 
 // Add settings variables
 let cursorInvertX = -1;
@@ -608,13 +612,29 @@ function animate() {
         
         // Calculate base rotation from mouse position
         let targetPitch = mousePosition.y * maxPitch;
-        let targetYaw = mousePosition.x * maxYaw;
-        
-        // Add continuous rotation when in corners
-        if (Math.abs(mousePosition.x) > cornerThreshold) {
+        const mappedYaw = mousePosition.x * maxYaw;
+        const yawOnEdge = Math.abs(mousePosition.x) > cornerThreshold;
+
+        // Inside the screen, heading still follows the mouse.
+        // At the edge, keep turning so yaw can pass a full circle.
+        if (yawOnEdge) {
+            if (!yawAtEdge) {
+                shipYaw = yawOffset + mappedYaw;
+                yawAtEdge = true;
+            } else {
+                shipYaw += mappedYaw - previousMappedYaw;
+            }
             const cornerFactor = (Math.abs(mousePosition.x) - cornerThreshold) / (1 - cornerThreshold);
-            targetYaw += Math.sign(mousePosition.x) * cornerRotationSpeed * cornerFactor;
+            shipYaw += Math.sign(mousePosition.x) * cornerRotationSpeed * cornerFactor;
+        } else {
+            if (yawAtEdge) {
+                yawOffset = shipYaw - mappedYaw;
+                yawAtEdge = false;
+            }
+            shipYaw = yawOffset + mappedYaw;
         }
+        previousMappedYaw = mappedYaw;
+
         if (Math.abs(mousePosition.y) > cornerThreshold) {
             const cornerFactor = (Math.abs(mousePosition.y) - cornerThreshold) / (1 - cornerThreshold);
             targetPitch += Math.sign(mousePosition.y) * cornerRotationSpeed * cornerFactor;
@@ -622,7 +642,7 @@ function animate() {
         
         // Create quaternions for pitch and yaw
         const pitchQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), targetPitch);
-        const yawQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), targetYaw);
+        const yawQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), shipYaw);
         
         // Combine rotations
         const finalQuat = yawQuat.multiply(pitchQuat);
