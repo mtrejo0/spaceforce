@@ -199,9 +199,12 @@ let mousePosition = new THREE.Vector2();
 const maxPitch = Math.PI/2; // 90 degrees
 const maxYaw = Math.PI*1.5; // 180 degrees
 let shipYaw = 0;
+let shipPitch = 0;
 let yawOffset = 0;
 let previousMappedYaw = 0;
 let yawAtEdge = false;
+let pointerLocked = false;
+let resyncYaw = false;
 
 // Add settings variables
 let cursorInvertX = -1;
@@ -262,9 +265,46 @@ document.getElementById('invertY').addEventListener('click', () => {
     document.getElementById('invertY').style.backgroundColor = cursorInvertY === -1 ? '#4CAF50' : '';
 });
 
+function captureMouse() {
+    if (gameOver || document.pointerLockElement === renderer.domElement) return;
+    const request = renderer.domElement.requestPointerLock();
+    if (request && typeof request.catch === 'function') {
+        request.catch(() => {});
+    }
+}
+
+renderer.domElement.addEventListener('click', () => {
+    captureMouse();
+});
+
+document.addEventListener('pointerlockchange', () => {
+    const locked = document.pointerLockElement === renderer.domElement;
+    if (locked && !pointerLocked) {
+        shipPitch = mousePosition.y * maxPitch;
+    }
+    if (!locked && pointerLocked) {
+        resyncYaw = true;
+    }
+    pointerLocked = locked;
+    if (gameOver) {
+        document.body.style.cursor = 'default';
+    } else if (pointerLocked || gameStarted) {
+        document.body.style.cursor = 'none';
+    } else {
+        document.body.style.cursor = 'default';
+    }
+});
+
 // Update mouse move handler
 document.addEventListener('mousemove', (event) => {
     if (gameOver) return;
+
+    if (pointerLocked) {
+        shipYaw += (event.movementX / window.innerWidth) * 2 * cursorInvertX * maxYaw;
+        shipPitch -= (event.movementY / window.innerHeight) * 2 * cursorInvertY * maxPitch;
+        shipPitch = Math.max(-maxPitch, Math.min(maxPitch, shipPitch));
+        return;
+    }
     
     // Calculate mouse position relative to center of screen (-1 to 1)
     mousePosition.x = ((event.clientX / window.innerWidth) * 2 - 1) * cursorInvertX;
@@ -483,6 +523,7 @@ document.addEventListener('keydown', (event) => {
             gameStarted = true;
             startTime = Date.now();
             document.body.style.cursor = 'none'; // Hide cursor when game starts
+            captureMouse();
             showMessage("Game Started! Press W to move forward and collect all rings as fast as you can!", 3000);
         }
         
@@ -527,6 +568,7 @@ function checkCollisions() {
         const distance = playerShip.position.distanceTo(planet.position);
         if (distance < planet.geometry.parameters.radius + 1) {
             gameOver = true;
+            if (document.pointerLockElement) document.exitPointerLock();
             document.body.style.cursor = 'default'; // Show cursor on game over
             showMessage("Game Over! You crashed into a planet. Press SPACE to restart.", 0);
             return;
@@ -562,6 +604,7 @@ function checkCollisions() {
                 
                 if (ringsCollected === 10) {
                     gameOver = true;
+                    if (document.pointerLockElement) document.exitPointerLock();
                     document.body.style.cursor = 'default'; // Show cursor on win
                     const finalTime = ((Date.now() - startTime) / 1000).toFixed(1);
                     showMessage(`You Win! Time: ${finalTime}s - Press SPACE to restart`, 0);
@@ -611,33 +654,38 @@ function animate() {
         }
         
         // Calculate base rotation from mouse position
-        let targetPitch = mousePosition.y * maxPitch;
+        let targetPitch = pointerLocked ? shipPitch : mousePosition.y * maxPitch;
         const mappedYaw = mousePosition.x * maxYaw;
-        const yawOnEdge = Math.abs(mousePosition.x) > cornerThreshold;
 
-        // Inside the screen, heading still follows the mouse.
-        // At the edge, keep turning so yaw can pass a full circle.
-        if (yawOnEdge) {
-            if (!yawAtEdge) {
-                shipYaw = yawOffset + mappedYaw;
-                yawAtEdge = true;
+        if (!pointerLocked) {
+            const yawOnEdge = Math.abs(mousePosition.x) > cornerThreshold;
+
+            // Inside the screen, heading still follows the mouse.
+            // At the edge, keep turning so yaw can pass a full circle.
+            if (yawOnEdge) {
+                if (!yawAtEdge) {
+                    shipYaw = yawOffset + mappedYaw;
+                    yawAtEdge = true;
+                } else {
+                    shipYaw += mappedYaw - previousMappedYaw;
+                }
+                const cornerFactor = (Math.abs(mousePosition.x) - cornerThreshold) / (1 - cornerThreshold);
+                shipYaw += Math.sign(mousePosition.x) * cornerRotationSpeed * cornerFactor;
             } else {
-                shipYaw += mappedYaw - previousMappedYaw;
+                if (yawAtEdge || resyncYaw) {
+                    yawOffset = shipYaw - mappedYaw;
+                    yawAtEdge = false;
+                    resyncYaw = false;
+                }
+                shipYaw = yawOffset + mappedYaw;
             }
-            const cornerFactor = (Math.abs(mousePosition.x) - cornerThreshold) / (1 - cornerThreshold);
-            shipYaw += Math.sign(mousePosition.x) * cornerRotationSpeed * cornerFactor;
-        } else {
-            if (yawAtEdge) {
-                yawOffset = shipYaw - mappedYaw;
-                yawAtEdge = false;
-            }
-            shipYaw = yawOffset + mappedYaw;
-        }
-        previousMappedYaw = mappedYaw;
+            previousMappedYaw = mappedYaw;
 
-        if (Math.abs(mousePosition.y) > cornerThreshold) {
-            const cornerFactor = (Math.abs(mousePosition.y) - cornerThreshold) / (1 - cornerThreshold);
-            targetPitch += Math.sign(mousePosition.y) * cornerRotationSpeed * cornerFactor;
+            if (Math.abs(mousePosition.y) > cornerThreshold) {
+                const cornerFactor = (Math.abs(mousePosition.y) - cornerThreshold) / (1 - cornerThreshold);
+                targetPitch += Math.sign(mousePosition.y) * cornerRotationSpeed * cornerFactor;
+            }
+            shipPitch = targetPitch;
         }
         
         // Create quaternions for pitch and yaw
@@ -707,7 +755,7 @@ function animate() {
 animate();
 
 // Show initial game rules
-showMessage("Welcome to Space Race!\n\nRules:\n- Collect all 10 rings\n- Avoid planets\n- Press W to move forward\n- Use mouse to steer\n- Press SPACE to start", 0);
+showMessage("Welcome to Space Race!\n\nRules:\n- Collect all 10 rings\n- Avoid planets\n- Press W to move forward\n- Click to capture the mouse and turn freely\n- Use mouse to steer\n- Press SPACE to start", 0);
 
 // Handle window resize
 window.addEventListener('resize', () => {
